@@ -5,7 +5,7 @@
 //     -> Linux `usbhid`, macOS, and Windows automatically bind it as a real hardware keyboard!
 //   - Interface 1: Vendor Raw HID (Usage Page 0xFF00, EP2 OUT 32B + EP3 IN 32B)
 //     -> Chrome WebHID connects with 1 click (`VID=0x1209, PID=0xFC01`) to stream visual state!
-package avr
+package avr with Div, Unsafe, Globals
 
 // ATmega32U4 USB & PLL hardware registers (data-space addresses)
 const (

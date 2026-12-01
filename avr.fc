@@ -8,7 +8,7 @@
 //   - Calling Read on a Pin[Uninit] or Pin[Output] is a COMPILE-TIME TYPE ERROR.
 //   - Linear ownership guarantees a pin cannot be accidentally duplicated across
 //     fibers or silently forgotten without transitioning/releasing.
-package avr
+package avr with Div, Unsafe, Globals
 
 // ATmega32U4 GPIO data-space register addresses
 const (
