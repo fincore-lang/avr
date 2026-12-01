@@ -393,23 +393,26 @@ func UsbPoll() with Div {
 
 		reqType := bmReq & 0x60
 
-		// Standard Requests (reqType == 0x00)
-		if reqType == 0x00 {
-			if bReq == 6 {
+		match reqType {
+		0x00 -> {
+			// Standard Requests
+			match bReq {
+			6 -> {
 				// GET_DESCRIPTOR
-				if wValHi == 1 {
+				match wValHi {
+				1 -> {
 					usbSendDeviceDesc(wLen)
 					return
 				}
-				if wValHi == 2 {
+				2 -> {
 					usbSendConfigDesc(wLen)
 					return
 				}
-				if wValHi == 3 {
+				3 -> {
 					usbSendStringDesc(wValLo, wLen)
 					return
 				}
-				if wValHi == 0x21 {
+				0x21 -> {
 					// HID Descriptor (9 bytes)
 					usbEp0Begin(9, wLen)
 					usbPut4(0x01112109) // 09 21 11 01
@@ -422,7 +425,7 @@ func UsbPoll() with Div {
 					usbEp0Finish()
 					return
 				}
-				if wValHi == 0x22 {
+				0x22 -> {
 					// HID Report Descriptor
 					if wIdxLo == 0 {
 						usbSendKbdReportDesc(wLen)
@@ -431,7 +434,10 @@ func UsbPoll() with Div {
 					}
 					return
 				}
-			} else if bReq == 5 {
+				_ -> {}
+				}
+			}
+			5 -> {
 				// SET_ADDRESS: load address, send ZLP, wait ZLP ACK, then set ADDEN!
 				addr := wValLo & 0x7F
 				mmioWrite8(u32(UDADDR), addr)
@@ -443,7 +449,8 @@ func UsbPoll() with Div {
 				}
 				mmioWrite8(u32(UDADDR), addr|0x80)
 				return
-			} else if bReq == 9 {
+			}
+			9 -> {
 				// SET_CONFIGURATION
 				usbConfigVal = wValLo
 				mmioWrite8(u32(UEINTX), 0xFE) // Clear TXINI -> send ZLP
@@ -451,29 +458,34 @@ func UsbPoll() with Div {
 					usbConfigureHIDEndpoints()
 				}
 				return
-			} else if bReq == 8 {
+			}
+			8 -> {
 				// GET_CONFIGURATION
 				usbEp0Begin(1, wLen)
 				usbEp0Put(usbConfigVal)
 				usbEp0Finish()
 				return
-			} else if bReq == 0 {
+			}
+			0 -> {
 				// GET_STATUS
 				usbEp0Begin(2, wLen)
 				usbEp0Put(0x00)
 				usbEp0Put(0x00)
 				usbEp0Finish()
 				return
-			} else if bReq == 1 || bReq == 3 || bReq == 11 {
+			}
+			1 | 3 | 11 -> {
 				// CLEAR_FEATURE / SET_FEATURE / SET_INTERFACE
 				mmioWrite8(u32(UEINTX), 0xFE)
 				return
 			}
+			_ -> {}
+			}
 		}
-
-		// HID Class Requests (reqType == 0x20)
-		if reqType == 0x20 {
-			if bReq == 1 {
+		0x20 -> {
+			// HID Class Requests
+			match bReq {
+			1 -> {
 				// GET_REPORT
 				var sz u16 = 8
 				if wIdxLo == 1 {
@@ -486,21 +498,21 @@ func UsbPoll() with Div {
 				usbEp0Finish()
 				return
 			}
-			if bReq == 2 {
+			2 -> {
 				// GET_IDLE
 				usbEp0Begin(1, wLen)
 				usbEp0Put(usbIdleRate)
 				usbEp0Finish()
 				return
 			}
-			if bReq == 3 {
+			3 -> {
 				// GET_PROTOCOL
 				usbEp0Begin(1, wLen)
 				usbEp0Put(usbProtocol)
 				usbEp0Finish()
 				return
 			}
-			if bReq == 9 {
+			9 -> {
 				// SET_REPORT (e.g. Keyboard LEDs on iface 0, or fallback Raw HID OUT on iface 1)
 				if wLen > 0 {
 					for t := u32(0); t < 40000; t++ {
@@ -523,18 +535,22 @@ func UsbPoll() with Div {
 				mmioWrite8(u32(UEINTX), 0xFE) // Clear TXINI -> ZLP status
 				return
 			}
-			if bReq == 10 {
+			10 -> {
 				// SET_IDLE
 				usbIdleRate = wValHi
 				mmioWrite8(u32(UEINTX), 0xFE)
 				return
 			}
-			if bReq == 11 {
+			11 -> {
 				// SET_PROTOCOL
 				usbProtocol = wValLo
 				mmioWrite8(u32(UEINTX), 0xFE)
 				return
 			}
+			_ -> {}
+			}
+		}
+		_ -> {}
 		}
 
 		// Unsupported request -> STALL EP0
