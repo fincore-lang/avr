@@ -27,6 +27,27 @@ const (
 	UEBCLX  u16 = 0x00F2
 )
 
+// HidKey represents standard USB HID Keyboard Usage IDs (Usage Page 0x07).
+type HidKey enum u8 {
+	None  = 0x00
+	A     = 0x04
+	C     = 0x06
+	D     = 0x07
+	P     = 0x13
+	R     = 0x15
+	S     = 0x16
+	W     = 0x1A
+	X     = 0x1B
+	Z     = 0x1D
+	Enter = 0x28
+	Esc   = 0x29
+	Space = 0x2C
+	Right = 0x4F
+	Left  = 0x50
+	Down  = 0x51
+	Up    = 0x52
+}
+
 // Standard USB HID Keyboard Usage IDs (Usage Page 0x07)
 const (
 	KeyNone  u8 = 0x00
@@ -69,16 +90,16 @@ func UsbConfigured() bool {
 
 // UsbRxByte reads byte i (0..31) from the latest received 32-byte Raw HID packet.
 func UsbRxByte(i u8) u8 {
-	if i >= 32 {
+	if i >= len(usbRxBuf) {
 		return 0
 	}
-	return usbRxBuf[usize(i)]
+	return usbRxBuf[i]
 }
 
 // UsbSetTxByte sets byte i (0..31) in the outgoing 32-byte Raw HID telemetry packet.
 func UsbSetTxByte(i u8, v u8) {
-	if i < 32 {
-		usbTxBuf[usize(i)] = v
+	if i < len(usbTxBuf) {
+		usbTxBuf[i] = v
 	}
 }
 
