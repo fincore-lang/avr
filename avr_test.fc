@@ -1,0 +1,30 @@
+package avr
+
+import "std/testing"
+
+func TestAVRRegisterAddressesAndKeycodes(t *testing.T) {
+	// ATmega32U4 GPIO PIN/DDR/PORT consecutive layout
+	t.AssertEqUint(u64(PINB+1), u64(DDRB), "DDRB follows PINB")
+	t.AssertEqUint(u64(DDRB+1), u64(PORTB), "PORTB follows DDRB")
+	t.AssertEqUint(u64(PINC+1), u64(DDRC), "DDRC follows PINC")
+	t.AssertEqUint(u64(DDRC+1), u64(PORTC), "PORTC follows DDRC")
+	t.AssertEqUint(u64(PIND+1), u64(DDRD), "DDRD follows PIND")
+	t.AssertEqUint(u64(DDRD+1), u64(PORTD), "PORTD follows DDRD")
+	t.AssertEqUint(u64(PINE+1), u64(DDRE), "DDRE follows PINE")
+	t.AssertEqUint(u64(PINF+1), u64(DDRF), "DDRF follows PINF")
+
+	// USB HID usage IDs
+	t.AssertEqUint(u64(KeyA), 0x04, "HID KeyA usage ID")
+	t.AssertEqUint(u64(KeyEnter), 0x28, "HID KeyEnter usage ID")
+	t.AssertEqUint(u64(KeyRight), 0x4F, "HID KeyRight usage ID")
+}
+
+func TestUSBStateBuffers(t *testing.T) {
+	t.Assert(!UsbConfigured(), "USB unconfigured by default")
+	UsbSetTxByte(0, 0xAB)
+	UsbSetTxByte(31, 0xCD)
+	UsbSetTxByte(32, 0xEF) // out of bounds safely ignored
+	t.AssertEqUint(u64(usbTxBuf[0]), 0xAB, "TX byte 0 stored")
+	t.AssertEqUint(u64(usbTxBuf[31]), 0xCD, "TX byte 31 stored")
+	t.AssertEqUint(u64(UsbRxByte(32)), 0, "out-of-bounds RX byte returns 0")
+}
