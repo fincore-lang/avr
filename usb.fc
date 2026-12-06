@@ -5,7 +5,7 @@
 //     -> Linux `usbhid`, macOS, and Windows automatically bind it as a real hardware keyboard!
 //   - Interface 1: Vendor Raw HID (Usage Page 0xFF00, EP2 OUT 32B + EP3 IN 32B)
 //     -> Chrome WebHID connects with 1 click (`VID=0x1209, PID=0xFC01`) to stream visual state!
-package avr with Unsafe, Globals
+package avr with Guarded, Unsafe, Globals
 
 // ATmega32U4 USB & PLL hardware registers (data-space addresses)
 const (
@@ -81,11 +81,38 @@ var (
 	usbRxBuf     [32]u8
 	usbRxPending bool
 	usbTxBuf     [32]u8
+	usbCfgSig    u8
+	usbResetSig  u8
 )
 
 // UsbConfigured returns true once the host has completed USB enumeration and SET_CONFIGURATION.
 func UsbConfigured() bool {
 	return usbConfigVal != 0
+}
+
+// UsbWaitConfiguredTimeout parks the current fiber (State 6 BlockedTimeout: zero busy-polling!)
+// until USB SET_CONFIGURATION completes or `durNs` elapses. Returns true if configured.
+func UsbWaitConfiguredTimeout(durNs u64) bool {
+	if usbConfigVal != 0 {
+		usbCfgSig = 0
+		return true
+	}
+	usbCfgSig = 0
+	FiberParkTimeout(&usbCfgSig, durNs)
+	if usbCfgSig != 0 {
+		usbCfgSig = 0
+	}
+	return usbConfigVal != 0
+}
+
+// UsbWaitReset parks the current fiber completely (State 5 Blocked: zero context switches
+// and zero wakeups!) until the USB host issues a bus reset or deconfigures the device.
+func UsbWaitReset() with Guarded {
+	for usbConfigVal != 0 {
+		usbResetSig = 0
+		FiberPark(&usbResetSig)
+	}
+	usbResetSig = 0
 }
 
 // UsbRxByte reads byte i (0..31) from the latest received 32-byte Raw HID packet.
@@ -110,6 +137,8 @@ func UsbInit() with Unsafe {
 	usbIdleRate = 0
 	usbProtocol = 1
 	usbRxPending = false
+	usbCfgSig = 0
+	usbResetSig = 0
 
 	unsafe {
 		// 1. Clean detach & disable USB controller first
@@ -330,7 +359,13 @@ func UsbPoll() with Unsafe {
 		udint := mmioRead8(u32(UDINT))
 		if (udint & 0x08) != 0 {
 			mmioWrite8(u32(UDINT), 0x00)
-			usbConfigVal = 0
+			if usbConfigVal != 0 {
+				usbConfigVal = 0
+				usbResetSig = 1
+				FiberWake(&usbResetSig)
+			} else {
+				usbConfigVal = 0
+			}
 			usbConfigureEP0()
 		}
 
@@ -420,6 +455,11 @@ func UsbPoll() with Unsafe {
 				mmioWrite8(u32(UEINTX), 0xFE) // Clear TXINI -> send ZLP
 				if usbConfigVal != 0 {
 					usbConfigureHIDEndpoints()
+					usbCfgSig = 1
+					FiberWake(&usbCfgSig)
+				} else {
+					usbResetSig = 1
+					FiberWake(&usbResetSig)
 				}
 				return
 			}
