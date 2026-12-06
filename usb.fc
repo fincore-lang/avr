@@ -5,7 +5,7 @@
 //     -> Linux `usbhid`, macOS, and Windows automatically bind it as a real hardware keyboard!
 //   - Interface 1: Vendor Raw HID (Usage Page 0xFF00, EP2 OUT 32B + EP3 IN 32B)
 //     -> Chrome WebHID connects with 1 click (`VID=0x1209, PID=0xFC01`) to stream visual state!
-package avr with Div, Unsafe, Globals
+package avr with Unsafe, Globals
 
 // ATmega32U4 USB & PLL hardware registers (data-space addresses)
 const (
@@ -105,7 +105,7 @@ func UsbSetTxByte(i u8, v u8) {
 
 // UsbInit brings up the ATmega32U4 48 MHz USB PLL, detaches briefly for clean host
 // re-enumeration after Caterina exit, and attaches as Full-Speed Composite USB HID.
-func UsbInit() with Div {
+func UsbInit() with Unsafe {
 	usbConfigVal = 0
 	usbIdleRate = 0
 	usbProtocol = 1
@@ -144,7 +144,7 @@ func UsbInit() with Div {
 	}
 }
 
-func usbConfigureEP0() with Div {
+func usbConfigureEP0() with Unsafe {
 	unsafe {
 		mmioWrite8(u32(UENUM), 0)
 		mmioWrite8(u32(UECONX), 0x01)  // EPEN
@@ -153,7 +153,7 @@ func usbConfigureEP0() with Div {
 	}
 }
 
-func usbConfigureHIDEndpoints() with Div {
+func usbConfigureHIDEndpoints() with Unsafe {
 	unsafe {
 		// EP1 IN: Keyboard (8 bytes, Interrupt IN, double-buffered)
 		mmioWrite8(u32(UENUM), 1)
@@ -195,7 +195,7 @@ func usbEp0Begin(descLen u16, reqLen u16) {
 	usbEp0Abort = false
 }
 
-func usbEp0WaitTX() bool with Div {
+func usbEp0WaitTX() bool with Unsafe {
 	unsafe {
 		for t := u32(0); t < 40000; t++ {
 			st := mmioRead8(u32(UEINTX))
@@ -217,7 +217,7 @@ func usbEp0WaitTX() bool with Div {
 	return false
 }
 
-func usbEp0Put(b u8) with Div {
+func usbEp0Put(b u8) with Unsafe {
 	if usbEp0Abort || usbEp0Sent >= usbEp0Limit {
 		return
 	}
@@ -239,14 +239,14 @@ func usbEp0Put(b u8) with Div {
 	}
 }
 
-func usbPut4(w u32) with Div {
+func usbPut4(w u32) with Unsafe {
 	usbEp0Put(u8(w & 0xFF))
 	usbEp0Put(u8((w >> 8) & 0xFF))
 	usbEp0Put(u8((w >> 16) & 0xFF))
 	usbEp0Put(u8((w >> 24) & 0xFF))
 }
 
-func usbEp0Finish() with Div {
+func usbEp0Finish() with Unsafe {
 	if !usbEp0Abort {
 		needZlp := usbEp0Pkt == 0 && usbEp0Sent < usbEp0ReqLen && (usbEp0Sent&63) == 0
 		if usbEp0Pkt > 0 || needZlp {
@@ -279,7 +279,7 @@ func usbEp0Finish() with Div {
 // ---------------------------------------------------------------------------
 // USB Descriptors (Packed little-endian u32 words -> ultra-compact Flash, 0 B SRAM!)
 
-func usbSendDeviceDesc(reqLen u16) with Div {
+func usbSendDeviceDesc(reqLen u16) with Unsafe {
 	usbEp0Begin(18, reqLen)
 	usbPut4(0x02000112) // 12 01 00 02: bLength=18, DEVICE, USB 2.00
 	usbPut4(0x40000000) // 00 00 00 40: Interface class, EP0=64B
@@ -289,7 +289,7 @@ func usbSendDeviceDesc(reqLen u16) with Div {
 	usbEp0Finish()
 }
 
-func usbSendConfigDesc(reqLen u16) with Div {
+func usbSendConfigDesc(reqLen u16) with Unsafe {
 	usbEp0Begin(66, reqLen)
 	// Config (9B): 09 02 42 00 | 02 01 00 80 | 32
 	// Iface0 (9B): 09 04 00 00 | 01 03 01 01 | 00
@@ -319,7 +319,7 @@ func usbSendConfigDesc(reqLen u16) with Div {
 	usbEp0Finish()
 }
 
-func usbSendKbdReportDesc(reqLen u16) with Div {
+func usbSendKbdReportDesc(reqLen u16) with Unsafe {
 	usbEp0Begin(63, reqLen)
 	usbPut4(0x06090105) // 05 01 09 06
 	usbPut4(0x070501A1) // A1 01 05 07
@@ -340,7 +340,7 @@ func usbSendKbdReportDesc(reqLen u16) with Div {
 	usbEp0Finish()
 }
 
-func usbSendRawReportDesc(reqLen u16) with Div {
+func usbSendRawReportDesc(reqLen u16) with Unsafe {
 	usbEp0Begin(27, reqLen)
 	usbPut4(0x09FF0006) // 06 00 FF 09
 	usbPut4(0x1501A101) // 01 A1 01 15
@@ -352,7 +352,7 @@ func usbSendRawReportDesc(reqLen u16) with Div {
 	usbEp0Finish()
 }
 
-func usbSendStringDesc(idx u8, reqLen u16) with Div {
+func usbSendStringDesc(idx u8, reqLen u16) with Unsafe {
 	if idx == 0 {
 		usbEp0Begin(4, reqLen)
 		usbPut4(0x04090304) // 04 03 09 04 (en-US)
@@ -383,7 +383,7 @@ func usbSendStringDesc(idx u8, reqLen u16) with Div {
 // ---------------------------------------------------------------------------
 // Main USB Polling Engine (call frequently in main loop and wait loops!)
 
-func UsbPoll() with Div {
+func UsbPoll() with Unsafe {
 	unsafe {
 		// 1. Check End-Of-Reset (EORSTI = bit 3)
 		udint := mmioRead8(u32(UDINT))
@@ -583,7 +583,7 @@ func UsbPoll() with Div {
 // Interface 0: USB HID Keyboard Report Sender (EP1 IN, 8 bytes)
 
 // UsbKeyReport sends an 8-byte Boot Keyboard report (modifier + 1 keycode).
-func UsbKeyReport(mod u8, key u8) bool with Div {
+func UsbKeyReport(mod u8, key u8) bool with Unsafe {
 	if usbConfigVal == 0 {
 		return false
 	}
@@ -613,7 +613,7 @@ func UsbKeyReport(mod u8, key u8) bool with Div {
 
 // UsbPollRaw32 checks EP2 OUT (or EP0 SET_REPORT fallback) for a 32-byte host packet.
 // Returns true if a fresh 32-byte packet was loaded into `usbRxBuf` (read via `UsbRxByte`).
-func UsbPollRaw32() bool with Div {
+func UsbPollRaw32() bool with Unsafe {
 	UsbPoll()
 	if usbRxPending {
 		usbRxPending = false
@@ -641,7 +641,7 @@ func UsbPollRaw32() bool with Div {
 }
 
 // UsbSendRaw32 transmits the 32 bytes prepared via `UsbSetTxByte` to the host on EP3 IN.
-func UsbSendRaw32() bool with Div {
+func UsbSendRaw32() bool with Unsafe {
 	if usbConfigVal == 0 {
 		return false
 	}

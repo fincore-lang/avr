@@ -16,28 +16,28 @@ package main
 import "github.com/fincore-lang/avr"
 
 // Morse code helper (dot = 110ms, dash = 330ms, intra-gap = 110ms)
-func morseDot(led *avr.Pin[avr.Output], clock Clock) with Div {
+func morseDot(led *avr.Pin[avr.Output], clock Clock) with Unsafe {
 	led.On()
 	clock.Sleep(110 * Millisecond)
 	led.Off()
 	clock.Sleep(110 * Millisecond)
 }
 
-func morseDash(led *avr.Pin[avr.Output], clock Clock) with Div {
+func morseDash(led *avr.Pin[avr.Output], clock Clock) with Unsafe {
 	led.On()
 	clock.Sleep(330 * Millisecond)
 	led.Off()
 	clock.Sleep(110 * Millisecond)
 }
 
-func morseGap(clock Clock) with Div {
+func morseGap(clock Clock) {
 	clock.Sleep(240 * Millisecond)
 }
 
-func main(clock Clock) with Div {
+func main(clock Clock) with Guarded, Unsafe {
 	scope s := NewFiberScope(1, 3) {
 		// Fiber 1: Heartbeat ("lub-dub") on L LED (PC7)
-		s.Go(func() with Div {
+		s.Go(func() with Guarded, Unsafe {
 			ledL := avr.LedL().IntoOutput()
 			for {
 				ledL.On()
@@ -54,7 +54,7 @@ func main(clock Clock) with Div {
 
 		// Fiber 2: Smooth software PWM "Breathing" on RX LED (PB0)
 		// 16-level PWM period (~16 ms = ~62 Hz flicker-free!) cooperatively yielding every 1 ms!
-		s.Go(func() with Div {
+		s.Go(func() with Guarded, Unsafe {
 			ledRX := avr.LedRX().IntoOutput()
 			var level u8 = 0
 			var dir u8 = 1 // 1 = brightening, 0 = dimming
@@ -83,13 +83,14 @@ func main(clock Clock) with Div {
 						dir = 1
 					}
 				}
+				FiberYield()
 			}
 			ledRX.Release()
 		})
 
 		// Fiber 3: Morse code "FINC" on TX LED (PD5)
 		// F: ..-.  |  I: ..  |  N: -.  |  C: -.-.
-		s.Go(func() with Div {
+		s.Go(func() with Guarded, Unsafe {
 			ledTX := avr.LedTX().IntoOutput()
 			for {
 				// F (..-.)

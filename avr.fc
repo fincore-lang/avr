@@ -8,7 +8,7 @@
 //   - Calling Read on a Pin[Uninit] or Pin[Output] is a COMPILE-TIME TYPE ERROR.
 //   - Linear ownership guarantees a pin cannot be accidentally duplicated across
 //     fibers or silently forgotten without transitioning/releasing.
-package avr with Div, Unsafe, Globals
+package avr with Unsafe, Globals
 
 // ATmega32U4 GPIO data-space register addresses
 const (
@@ -90,7 +90,7 @@ func PinF(bit u8) Pin[Uninit] {
 // ---------------------------------------------------------------------------
 // Typestate Mode Transitions (consume old linear state, return new linear state)
 
-func (p Pin[Uninit]) IntoOutput() Pin[Output] with Div {
+func (p Pin[Uninit]) IntoOutput() Pin[Output] with Unsafe {
 	unsafe {
 		// Initialize off before enabling output driver
 		pv := mmioRead8(u32(p.port))
@@ -105,7 +105,7 @@ func (p Pin[Uninit]) IntoOutput() Pin[Output] with Div {
 	return Pin[Output]{ddr: p.ddr, port: p.port, pinReg: p.pinReg, mask: p.mask, activeLow: p.activeLow}
 }
 
-func (p Pin[Uninit]) IntoInput() Pin[Input] with Div {
+func (p Pin[Uninit]) IntoInput() Pin[Input] with Unsafe {
 	unsafe {
 		dv := mmioRead8(u32(p.ddr))
 		mmioWrite8(u32(p.ddr), dv&(p.mask^0xFF))
@@ -115,7 +115,7 @@ func (p Pin[Uninit]) IntoInput() Pin[Input] with Div {
 	return Pin[Input]{ddr: p.ddr, port: p.port, pinReg: p.pinReg, mask: p.mask, activeLow: p.activeLow}
 }
 
-func (p Pin[Uninit]) IntoInputPullup() Pin[InputPullup] with Div {
+func (p Pin[Uninit]) IntoInputPullup() Pin[InputPullup] with Unsafe {
 	unsafe {
 		dv := mmioRead8(u32(p.ddr))
 		mmioWrite8(u32(p.ddr), dv&(p.mask^0xFF))
@@ -125,7 +125,7 @@ func (p Pin[Uninit]) IntoInputPullup() Pin[InputPullup] with Div {
 	return Pin[InputPullup]{ddr: p.ddr, port: p.port, pinReg: p.pinReg, mask: p.mask, activeLow: p.activeLow}
 }
 
-func (p Pin[Output]) IntoInput() Pin[Input] with Div {
+func (p Pin[Output]) IntoInput() Pin[Input] with Unsafe {
 	unsafe {
 		dv := mmioRead8(u32(p.ddr))
 		mmioWrite8(u32(p.ddr), dv&(p.mask^0xFF))
@@ -135,7 +135,7 @@ func (p Pin[Output]) IntoInput() Pin[Input] with Div {
 	return Pin[Input]{ddr: p.ddr, port: p.port, pinReg: p.pinReg, mask: p.mask, activeLow: p.activeLow}
 }
 
-func (p Pin[Input]) IntoOutput() Pin[Output] with Div {
+func (p Pin[Input]) IntoOutput() Pin[Output] with Unsafe {
 	unsafe {
 		dv := mmioRead8(u32(p.ddr))
 		mmioWrite8(u32(p.ddr), dv|p.mask)
@@ -146,14 +146,14 @@ func (p Pin[Input]) IntoOutput() Pin[Output] with Div {
 // ---------------------------------------------------------------------------
 // Output-Only Operations (statically illegal on Pin[Uninit] / Pin[Input]!)
 
-func (p *Pin[Output]) SetHigh() with Div {
+func (p *Pin[Output]) SetHigh() with Unsafe {
 	unsafe {
 		v := mmioRead8(u32(p.port))
 		mmioWrite8(u32(p.port), v|p.mask)
 	}
 }
 
-func (p *Pin[Output]) SetLow() with Div {
+func (p *Pin[Output]) SetLow() with Unsafe {
 	unsafe {
 		v := mmioRead8(u32(p.port))
 		mmioWrite8(u32(p.port), v&(p.mask^0xFF))
@@ -161,7 +161,7 @@ func (p *Pin[Output]) SetLow() with Div {
 }
 
 // On turns an LED/load ON (automatically handles active-low LEDs like RX & TX!).
-func (p *Pin[Output]) On() with Div {
+func (p *Pin[Output]) On() with Unsafe {
 	if p.activeLow != 0 {
 		p.SetLow()
 	} else {
@@ -170,7 +170,7 @@ func (p *Pin[Output]) On() with Div {
 }
 
 // Off turns an LED/load OFF (automatically handles active-low LEDs like RX & TX!).
-func (p *Pin[Output]) Off() with Div {
+func (p *Pin[Output]) Off() with Unsafe {
 	if p.activeLow != 0 {
 		p.SetHigh()
 	} else {
@@ -178,7 +178,7 @@ func (p *Pin[Output]) Off() with Div {
 	}
 }
 
-func (p *Pin[Output]) Toggle() with Div {
+func (p *Pin[Output]) Toggle() with Unsafe {
 	unsafe {
 		v := mmioRead8(u32(p.port))
 		mmioWrite8(u32(p.port), v^p.mask)
@@ -186,7 +186,7 @@ func (p *Pin[Output]) Toggle() with Div {
 }
 
 // Release returns the output pin safely to Hi-Z input and consumes the linear handle.
-func (p Pin[Output]) Release() with Div {
+func (p Pin[Output]) Release() with Unsafe {
 	unsafe {
 		dv := mmioRead8(u32(p.ddr))
 		mmioWrite8(u32(p.ddr), dv&(p.mask^0xFF))
@@ -196,7 +196,7 @@ func (p Pin[Output]) Release() with Div {
 // ---------------------------------------------------------------------------
 // Input-Only Operations (statically illegal on Pin[Uninit] / Pin[Output]!)
 
-func (p *Pin[Input]) Read() bool with Div {
+func (p *Pin[Input]) Read() bool with Unsafe {
 	var v u8 = 0
 	unsafe {
 		v = mmioRead8(u32(p.pinReg))
@@ -204,7 +204,7 @@ func (p *Pin[Input]) Read() bool with Div {
 	return (v & p.mask) != 0
 }
 
-func (p *Pin[InputPullup]) Read() bool with Div {
+func (p *Pin[InputPullup]) Read() bool with Unsafe {
 	var v u8 = 0
 	unsafe {
 		v = mmioRead8(u32(p.pinReg))

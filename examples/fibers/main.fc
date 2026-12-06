@@ -24,21 +24,21 @@ const (
 	PinTX u8 = 0x20 // PD5 (TX LED)
 )
 
-func pinOutput(ddr u32, mask u8) with Div {
+func pinOutput(ddr u32, mask u8) with Unsafe {
 	unsafe {
 		v := mmioRead8(ddr)
 		mmioWrite8(ddr, v|mask)
 	}
 }
 
-func pinToggle(port u32, mask u8) with Div {
+func pinToggle(port u32, mask u8) with Unsafe {
 	unsafe {
 		v := mmioRead8(port)
 		mmioWrite8(port, v^mask)
 	}
 }
 
-func main(clock Clock) with Div {
+func main(clock Clock) with Guarded, Unsafe {
 	// Configure L (PC7), RX (PB0), and TX (PD5) LEDs as outputs
 	pinOutput(DDRC, PinL)
 	pinOutput(DDRB, PinRX)
@@ -48,19 +48,19 @@ func main(clock Clock) with Div {
 	// Each fiber gets its own 160-byte stack in SRAM and yields cooperatively
 	// during `clock.Sleep(...)` driven by ATmega32U4's hardware Timer0 1ms ISR.
 	scope s := NewFiberScope(1, 3) {
-		s.Go(func() with Div {
+		s.Go(func() with Guarded, Unsafe {
 			for {
 				pinToggle(PORTC, PinL)
 				clock.Sleep(500 * Millisecond)
 			}
 		})
-		s.Go(func() with Div {
+		s.Go(func() with Guarded, Unsafe {
 			for {
 				pinToggle(PORTB, PinRX)
 				clock.Sleep(200 * Millisecond)
 			}
 		})
-		s.Go(func() with Div {
+		s.Go(func() with Guarded, Unsafe {
 			for {
 				pinToggle(PORTD, PinTX)
 				clock.Sleep(110 * Millisecond)
