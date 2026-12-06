@@ -1,6 +1,6 @@
 module github.com/fincore-lang/avr
 
-finc 0.36.0
+finc 0.37.0
 
 target (
 	fibers      ./examples/fibers      --target=atmega32u4 -o fibers.hex

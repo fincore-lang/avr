@@ -28,3 +28,28 @@ func TestUSBStateBuffers(t *testing.T) {
 	t.AssertEqUint(u64(usbTxBuf[31]), 0xCD, "TX byte 31 stored")
 	t.AssertEqUint(u64(UsbRxByte(32)), 0, "out-of-bounds RX byte returns 0")
 }
+
+func TestUSBDescriptorTable(t *testing.T) {
+	t.AssertEqUint(u64(len(usbDescBlob)), 218, "packed Flash USB descriptor table is 218 bytes")
+	// Device descriptor: bLength=18, type=0x01, VID=0x1209, PID=0xFC01
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffDev)]), 18, "device bLength")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffDev)+8]), 0x09, "VID lo")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffDev)+9]), 0x12, "VID hi")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffDev)+10]), 0x01, "PID lo")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffDev)+11]), 0xFC, "PID hi")
+	// Config descriptor: wTotalLength=66 (0x42), HID0 @ 36 (report len 0x3F), HID1 @ 61 (report len 0x1B)
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffCfg)+2]), 66, "config wTotalLength")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffHid0)]), 9, "HID0 bLength")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffHid0)+1]), 0x21, "HID0 type")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffHid0)+7]), 0x3F, "HID0 report len 63")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffHid1)]), 9, "HID1 bLength")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffHid1)+1]), 0x21, "HID1 type")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffHid1)+7]), 0x1B, "HID1 report len 27")
+	// Report descriptors end with End Collection (0xC0)
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffKbd)+usize(usbLenKbd)-1]), 0xC0, "Kbd report ends with 0xC0")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffRaw)+usize(usbLenRaw)-1]), 0xC0, "Raw report ends with 0xC0")
+	// String descriptors
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffStr0)]), 4, "Str0 len")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffStr1)]), 16, "Str1 len")
+	t.AssertEqUint(u64(usbDescBlob[usize(usbOffStr2)]), 24, "Str2 len")
+}
