@@ -11,6 +11,8 @@
 //   - Fiber 3: TX LED (PD5,       active LOW)   -> blinks every 110 ms
 package main
 
+import "std/fiber"
+
 const (
 	DDRB  u32 = 0x24
 	PORTB u32 = 0x25
@@ -38,33 +40,32 @@ func pinToggle(port u32, mask u8) with Unsafe {
 	}
 }
 
-func main(clock Clock) with Guarded, Unsafe {
+func main(rt fiber.Runtime, clock Clock) with Guarded, Unsafe {
 	// Configure L (PC7), RX (PB0), and TX (PD5) LEDs as outputs
 	pinOutput(DDRC, PinL)
 	pinOutput(DDRB, PinRX)
 	pinOutput(DDRD, PinTX)
 
-	// Launch 3 concurrent cooperative fibers inside a structured FiberScope!
-	// Each fiber gets its own 160-byte stack in SRAM and yields cooperatively
-	// during `clock.Sleep(...)` driven by ATmega32U4's hardware Timer0 1ms ISR.
-	scope s := NewFiberScope(1, 3) {
-		s.Go(func() with Guarded, Unsafe {
-			for {
-				pinToggle(PORTC, PinL)
-				clock.Sleep(500 * Millisecond)
-			}
-		})
-		s.Go(func() with Guarded, Unsafe {
-			for {
-				pinToggle(PORTB, PinRX)
-				clock.Sleep(200 * Millisecond)
-			}
-		})
-		s.Go(func() with Guarded, Unsafe {
-			for {
-				pinToggle(PORTD, PinTX)
-				clock.Sleep(110 * Millisecond)
-			}
-		})
-	}
+	// Launch 3 concurrent cooperative fibers via pure-FinCore `std/fiber`
+	// over one-shot continuations! `s.Drop()` (AutoDrop) drives the cooperative
+	// scheduler and enters hardware Idle `SLEEP` when all fibers sleep.
+	s := rt.NewScope(1, 3)
+	s.Go(func() with Guarded, Unsafe {
+		for {
+			pinToggle(PORTC, PinL)
+			clock.Sleep(500 * Millisecond)
+		}
+	})
+	s.Go(func() with Guarded, Unsafe {
+		for {
+			pinToggle(PORTB, PinRX)
+			clock.Sleep(200 * Millisecond)
+		}
+	})
+	s.Go(func() with Guarded, Unsafe {
+		for {
+			pinToggle(PORTD, PinTX)
+			clock.Sleep(110 * Millisecond)
+		}
+	})
 }

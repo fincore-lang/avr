@@ -13,7 +13,10 @@
 //   sudo flash --target=avr --port=/dev/ttyACM0 ./examples/linear_leds
 package main
 
-import "github.com/fincore-lang/avr"
+import (
+	"std/fiber"
+	"github.com/fincore-lang/avr"
+)
 
 // Morse code helper (dot = 110ms, dash = 330ms, intra-gap = 110ms)
 func morseDot(led *avr.Pin[avr.Output], clock Clock) with Unsafe {
@@ -34,88 +37,88 @@ func morseGap(clock Clock) {
 	clock.Sleep(240 * Millisecond)
 }
 
-func main(clock Clock) with Guarded, Unsafe {
-	scope s := NewFiberScope(1, 3) {
-		// Fiber 1: Heartbeat ("lub-dub") on L LED (PC7)
-		s.Go(func() with Guarded, Unsafe {
-			ledL := avr.LedL().IntoOutput()
-			for {
-				ledL.On()
-				clock.Sleep(85 * Millisecond)
-				ledL.Off()
-				clock.Sleep(115 * Millisecond)
-				ledL.On()
-				clock.Sleep(85 * Millisecond)
-				ledL.Off()
-				clock.Sleep(715 * Millisecond)
-			}
-			ledL.Release()
-		})
+func main(rt fiber.Runtime, clock Clock) with Guarded, Unsafe {
+	s := rt.NewScope(1, 3)
 
-		// Fiber 2: Smooth software PWM "Breathing" on RX LED (PB0)
-		// 16-level PWM period (~16 ms = ~62 Hz flicker-free!) cooperatively yielding every 1 ms!
-		s.Go(func() with Guarded, Unsafe {
-			ledRX := avr.LedRX().IntoOutput()
-			var level u8 = 0
-			var dir u8 = 1 // 1 = brightening, 0 = dimming
-			for {
-				// Hold each brightness level for 3 PWM cycles (~48 ms)
-				for rep := u8(0); rep < 3; rep++ {
-					for slot := u8(0); slot < 16; slot++ {
-						if slot < level {
-							ledRX.On()
-						} else {
-							ledRX.Off()
-						}
-						clock.Sleep(1 * Millisecond)
-					}
-				}
-				if dir == 1 {
-					level++
-					if level >= 15 {
-						dir = 0
-					}
-				} else {
-					if level > 0 {
-						level--
-					}
-					if level == 0 {
-						dir = 1
-					}
-				}
-				FiberYield()
-			}
-			ledRX.Release()
-		})
+	// Fiber 1: Heartbeat ("lub-dub") on L LED (PC7)
+	s.Go(func() with Guarded, Unsafe {
+		ledL := avr.LedL().IntoOutput()
+		for {
+			ledL.On()
+			clock.Sleep(85 * Millisecond)
+			ledL.Off()
+			clock.Sleep(115 * Millisecond)
+			ledL.On()
+			clock.Sleep(85 * Millisecond)
+			ledL.Off()
+			clock.Sleep(715 * Millisecond)
+		}
+		ledL.Release()
+	})
 
-		// Fiber 3: Morse code "FINC" on TX LED (PD5)
-		// F: ..-.  |  I: ..  |  N: -.  |  C: -.-.
-		s.Go(func() with Guarded, Unsafe {
-			ledTX := avr.LedTX().IntoOutput()
-			for {
-				// F (..-.)
-				morseDot(&ledTX, clock)
-				morseDot(&ledTX, clock)
-				morseDash(&ledTX, clock)
-				morseDot(&ledTX, clock)
-				morseGap(clock)
-				// I (..)
-				morseDot(&ledTX, clock)
-				morseDot(&ledTX, clock)
-				morseGap(clock)
-				// N (-.)
-				morseDash(&ledTX, clock)
-				morseDot(&ledTX, clock)
-				morseGap(clock)
-				// C (-.-.)
-				morseDash(&ledTX, clock)
-				morseDot(&ledTX, clock)
-				morseDash(&ledTX, clock)
-				morseDot(&ledTX, clock)
-				// Word gap
-				clock.Sleep(900 * Millisecond)
+	// Fiber 2: Smooth software PWM "Breathing" on RX LED (PB0)
+	// 16-level PWM period (~16 ms = ~62 Hz flicker-free!) cooperatively yielding every 1 ms!
+	s.Go(func() with Guarded, Unsafe {
+		ledRX := avr.LedRX().IntoOutput()
+		var level u8 = 0
+		var dir u8 = 1 // 1 = brightening, 0 = dimming
+		for {
+			// Hold each brightness level for 3 PWM cycles (~48 ms)
+			for rep := u8(0); rep < 3; rep++ {
+				for slot := u8(0); slot < 16; slot++ {
+					if slot < level {
+						ledRX.On()
+					} else {
+						ledRX.Off()
+					}
+					clock.Sleep(1 * Millisecond)
+				}
 			}
-			ledTX.Release()
-		})
-	}
+			if dir == 1 {
+				level++
+				if level >= 15 {
+					dir = 0
+				}
+			} else {
+				if level > 0 {
+					level--
+				}
+				if level == 0 {
+					dir = 1
+				}
+			}
+			fiber.Yield()
+		}
+		ledRX.Release()
+	})
+
+	// Fiber 3: Morse code "FINC" on TX LED (PD5)
+	// F: ..-.  |  I: ..  |  N: -.  |  C: -.-.
+	s.Go(func() with Guarded, Unsafe {
+		ledTX := avr.LedTX().IntoOutput()
+		for {
+			// F (..-.)
+			morseDot(&ledTX, clock)
+			morseDot(&ledTX, clock)
+			morseDash(&ledTX, clock)
+			morseDot(&ledTX, clock)
+			morseGap(clock)
+			// I (..)
+			morseDot(&ledTX, clock)
+			morseDot(&ledTX, clock)
+			morseGap(clock)
+			// N (-.)
+			morseDash(&ledTX, clock)
+			morseDot(&ledTX, clock)
+			morseGap(clock)
+			// C (-.-.)
+			morseDash(&ledTX, clock)
+			morseDot(&ledTX, clock)
+			morseDash(&ledTX, clock)
+			morseDot(&ledTX, clock)
+			// Word gap
+			clock.Sleep(900 * Millisecond)
+		}
+		ledTX.Release()
+	})
 }
