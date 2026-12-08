@@ -19,14 +19,14 @@ import (
 )
 
 // Morse code helper (dot = 110ms, dash = 330ms, intra-gap = 110ms)
-func morseDot(led *avr.Pin[avr.Output], clock Clock) with Unsafe {
+func morseDot(led *avr.Pin[avr.Output], clock Clock) {
 	led.On()
 	clock.Sleep(110 * Millisecond)
 	led.Off()
 	clock.Sleep(110 * Millisecond)
 }
 
-func morseDash(led *avr.Pin[avr.Output], clock Clock) with Unsafe {
+func morseDash(led *avr.Pin[avr.Output], clock Clock) {
 	led.On()
 	clock.Sleep(330 * Millisecond)
 	led.Off()
@@ -37,12 +37,12 @@ func morseGap(clock Clock) {
 	clock.Sleep(240 * Millisecond)
 }
 
-func main(rt fiber.Runtime, clock Clock) with Guarded, Unsafe {
+func main(rt fiber.Runtime, clock Clock, mmio MMIO) with Guarded {
 	s := rt.NewScope(1, 3)
 
 	// Fiber 1: Heartbeat ("lub-dub") on L LED (PC7)
-	s.Go(func() with Guarded, Unsafe {
-		ledL := avr.LedL().IntoOutput()
+	s.Go(func() with Guarded {
+		ledL := avr.LedL(mmio).IntoOutput()
 		for {
 			ledL.On()
 			clock.Sleep(85 * Millisecond)
@@ -58,8 +58,8 @@ func main(rt fiber.Runtime, clock Clock) with Guarded, Unsafe {
 
 	// Fiber 2: Smooth software PWM "Breathing" on RX LED (PB0)
 	// 16-level PWM period (~16 ms = ~62 Hz flicker-free!) cooperatively yielding every 1 ms!
-	s.Go(func() with Guarded, Unsafe {
-		ledRX := avr.LedRX().IntoOutput()
+	s.Go(func() with Guarded {
+		ledRX := avr.LedRX(mmio).IntoOutput()
 		var level u8 = 0
 		var dir u8 = 1 // 1 = brightening, 0 = dimming
 		for {
@@ -94,8 +94,8 @@ func main(rt fiber.Runtime, clock Clock) with Guarded, Unsafe {
 
 	// Fiber 3: Morse code "FINC" on TX LED (PD5)
 	// F: ..-.  |  I: ..  |  N: -.  |  C: -.-.
-	s.Go(func() with Guarded, Unsafe {
-		ledTX := avr.LedTX().IntoOutput()
+	s.Go(func() with Guarded {
+		ledTX := avr.LedTX(mmio).IntoOutput()
 		for {
 			// F (..-.)
 			morseDot(&ledTX, clock)

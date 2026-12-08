@@ -5,7 +5,7 @@
 //     -> Linux `usbhid`, macOS, and Windows automatically bind it as a real hardware keyboard!
 //   - Interface 1: Vendor Raw HID (Usage Page 0xFF00, EP2 OUT 32B + EP3 IN 32B)
 //     -> Chrome WebHID connects with 1 click (`VID=0x1209, PID=0xFC01`) to stream visual state!
-package avr with Guarded, Unsafe, Globals
+package avr with Guarded, MMIO, Globals
 
 // ATmega32U4 USB & PLL hardware registers (data-space addresses)
 const (
@@ -132,7 +132,7 @@ func UsbSetTxByte(i u8, v u8) {
 
 // UsbInit brings up the ATmega32U4 48 MHz USB PLL, detaches briefly for clean host
 // re-enumeration after Caterina exit, and attaches as Full-Speed Composite USB HID.
-func UsbInit() with Unsafe {
+func UsbInit(mmio MMIO) {
 	usbConfigVal = 0
 	usbIdleRate = 0
 	usbProtocol = 1
@@ -140,65 +140,59 @@ func UsbInit() with Unsafe {
 	usbCfgSig = 0
 	usbResetSig = 0
 
-	unsafe {
-		// 1. Clean detach & disable USB controller first
-		mmioWrite8(u32(UDCON), 0x01)
-		mmioWrite8(u32(UDIEN), 0x00)
-		mmioWrite8(u32(USBCON), 0x00)
+	// 1. Clean detach & disable USB controller first
+	mmio.Write8(u32(UDCON), 0x01)
+	mmio.Write8(u32(UDIEN), 0x00)
+	mmio.Write8(u32(USBCON), 0x00)
 
-		// Short settle delay (~15ms at 16MHz) so host sees clean USB disconnect
-		for d := u16(0); d < 18000; d++ {
-			_ = mmioRead8(u32(UDCON))
-		}
-
-		// 2. Enable 3.3V USB pad regulator
-		mmioWrite8(u32(UHWCON), 0x01)
-
-		// 3. Power up USB with frozen clock while locking 48MHz PLL
-		mmioWrite8(u32(USBCON), 0xB0) // USBE | FRZCLK | OTGPADE
-		mmioWrite8(u32(PLLFRQ), 0x4A) // PLLUSB=1 (div2 -> 48MHz) | PDIV=1010 (96MHz)
-		mmioWrite8(u32(PLLCSR), 0x12) // PINDIV=1 (16MHz/2=8MHz) | PLLE=1
-
-		// Wait for PLL lock (PLOCK = bit 0)
-		for tries := u32(0); tries < 100000; tries++ {
-			if (mmioRead8(u32(PLLCSR)) & 0x01) != 0 {
-				break
-			}
-		}
-
-		// 4. Unfreeze USB clock and attach Full-Speed pull-up on D+
-		mmioWrite8(u32(USBCON), 0x90) // USBE | OTGPADE (FRZCLK=0)
-		mmioWrite8(u32(UDINT), 0x00)
-		mmioWrite8(u32(UDCON), 0x00) // Full-Speed, Attach
+	// Short settle delay (~15ms at 16MHz) so host sees clean USB disconnect
+	for d := u16(0); d < 18000; d++ {
+		_ = mmio.Read8(u32(UDCON))
 	}
-}
 
-func usbCfgEp(ep u8, cfg0 u8, cfg1 u8) with Unsafe {
-	unsafe {
-		mmioWrite8(u32(UENUM), ep)
-		mmioWrite8(u32(UECONX), 0x01) // EPEN
-		mmioWrite8(u32(UECFG0X), cfg0)
-		mmioWrite8(u32(UECFG1X), cfg1)
+	// 2. Enable 3.3V USB pad regulator
+	mmio.Write8(u32(UHWCON), 0x01)
+
+	// 3. Power up USB with frozen clock while locking 48MHz PLL
+	mmio.Write8(u32(USBCON), 0xB0) // USBE | FRZCLK | OTGPADE
+	mmio.Write8(u32(PLLFRQ), 0x4A) // PLLUSB=1 (div2 -> 48MHz) | PDIV=1010 (96MHz)
+	mmio.Write8(u32(PLLCSR), 0x12) // PINDIV=1 (16MHz/2=8MHz) | PLLE=1
+
+	// Wait for PLL lock (PLOCK = bit 0)
+	for tries := u32(0); tries < 100000; tries++ {
+		if (mmio.Read8(u32(PLLCSR)) & 0x01) != 0 {
+			break
+		}
 	}
+
+	// 4. Unfreeze USB clock and attach Full-Speed pull-up on D+
+	mmio.Write8(u32(USBCON), 0x90) // USBE | OTGPADE (FRZCLK=0)
+	mmio.Write8(u32(UDINT), 0x00)
+	mmio.Write8(u32(UDCON), 0x00) // Full-Speed, Attach
 }
 
-func usbConfigureEP0() with Unsafe {
-	usbCfgEp(0, 0x00, 0x32) // Control OUT/IN, 64B, 1 bank, ALLOC
+func usbCfgEp(mmio MMIO, ep u8, cfg0 u8, cfg1 u8) {
+	mmio.Write8(u32(UENUM), ep)
+	mmio.Write8(u32(UECONX), 0x01) // EPEN
+	mmio.Write8(u32(UECFG0X), cfg0)
+	mmio.Write8(u32(UECFG1X), cfg1)
 }
 
-func usbConfigureHIDEndpoints() with Unsafe {
+func usbConfigureEP0(mmio MMIO) {
+	usbCfgEp(mmio, 0, 0x00, 0x32) // Control OUT/IN, 64B, 1 bank, ALLOC
+}
+
+func usbConfigureHIDEndpoints(mmio MMIO) {
 	// EP1 IN: Keyboard (8 bytes, Interrupt IN, double-buffered)
-	usbCfgEp(1, 0xC1, 0x06)
+	usbCfgEp(mmio, 1, 0xC1, 0x06)
 	// EP2 OUT: Vendor Raw HID RX (32 bytes, Interrupt OUT, double-buffered)
-	usbCfgEp(2, 0xC0, 0x26)
+	usbCfgEp(mmio, 2, 0xC0, 0x26)
 	// EP3 IN: Vendor Raw HID TX (32 bytes, Interrupt IN, double-buffered)
-	usbCfgEp(3, 0xC1, 0x26)
-	unsafe {
-		// Reset EP1..EP3 FIFOs
-		mmioWrite8(u32(UERST), 0x0E)
-		mmioWrite8(u32(UERST), 0x00)
-		mmioWrite8(u32(UENUM), 0)
-	}
+	usbCfgEp(mmio, 3, 0xC1, 0x26)
+	// Reset EP1..EP3 FIFOs
+	mmio.Write8(u32(UERST), 0x0E)
+	mmio.Write8(u32(UERST), 0x00)
+	mmio.Write8(u32(UENUM), 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -216,76 +210,66 @@ func usbEp0Begin(descLen u16, reqLen u16) {
 	usbEp0Abort = false
 }
 
-func usbEp0WaitTX() bool with Unsafe {
-	unsafe {
-		for t := u16(0); t < 40000; t++ {
-			st := mmioRead8(u32(UEINTX))
-			if (st & 0x04) != 0 {
-				// Host aborted IN transfer early with OUT status packet
-				usbEp0Abort = true
-				return false
-			}
-			if (st & 0x01) != 0 {
-				return true
-			}
-			if (mmioRead8(u32(UDINT)) & 0x08) != 0 {
-				usbEp0Abort = true
-				return false
-			}
+func usbEp0WaitTX(mmio MMIO) bool {
+	for t := u16(0); t < 40000; t++ {
+		st := mmio.Read8(u32(UEINTX))
+		if (st & 0x04) != 0 {
+			// Host aborted IN transfer early with OUT status packet
+			usbEp0Abort = true
+			return false
+		}
+		if (st & 0x01) != 0 {
+			return true
+		}
+		if (mmio.Read8(u32(UDINT)) & 0x08) != 0 {
+			usbEp0Abort = true
+			return false
 		}
 	}
 	usbEp0Abort = true
 	return false
 }
 
-func usbEp0Put(b u8) with Unsafe {
+func usbEp0Put(mmio MMIO, b u8) {
 	if usbEp0Abort || usbEp0Sent >= usbEp0Limit {
 		return
 	}
 	if usbEp0Pkt == 0 {
-		if !usbEp0WaitTX() {
+		if !usbEp0WaitTX(mmio) {
 			return
 		}
 	}
-	unsafe {
-		mmioWrite8(u32(UEDATX), b)
-	}
+	mmio.Write8(u32(UEDATX), b)
 	usbEp0Pkt++
 	usbEp0Sent++
 	if usbEp0Pkt == 64 {
-		unsafe {
-			mmioWrite8(u32(UEINTX), 0xFE) // Clear TXINI -> transmit 64B packet
-		}
+		mmio.Write8(u32(UEINTX), 0xFE) // Clear TXINI -> transmit 64B packet
 		usbEp0Pkt = 0
 	}
 }
 
-func usbEp0Finish() with Unsafe {
+func usbEp0Finish(mmio MMIO) {
 	if !usbEp0Abort {
 		needZlp := usbEp0Pkt == 0 && usbEp0Sent < usbEp0ReqLen && (usbEp0Sent&63) == 0
 		if usbEp0Pkt > 0 || needZlp {
-			if usbEp0WaitTX() {
-				unsafe {
-					mmioWrite8(u32(UEINTX), 0xFE) // Clear TXINI -> send final short packet or ZLP
-				}
+			if usbEp0WaitTX(mmio) {
+				mmio.Write8(u32(UEINTX), 0xFE) // Clear TXINI -> send final short packet or ZLP
 			}
 		}
 	}
 	// Wait for host status stage OUT ZLP and acknowledge it
-	unsafe {
-		for t := u16(0); t < 40000; t++ {
-			st := mmioRead8(u32(UEINTX))
-			if (st & 0x04) != 0 {
-				mmioWrite8(u32(UEINTX), 0xFB) // Clear RXOUTI
-				return
-			}
-			if (st & 0x08) != 0 {
-				// New SETUP arrived already
-				return
-			}
-			if (mmioRead8(u32(UDINT)) & 0x08) != 0 {
-				return
-			}
+	for t := u16(0); t < 40000; t++ {
+		st := mmio.Read8(u32(UEINTX))
+		if (st & 0x04) != 0 {
+			mmio.Write8(u32(UEINTX), 0xFB) // Clear RXOUTI
+			return
+		}
+		if (st & 0x08) != 0 {
+			// New SETUP arrived already
+			return
+		}
+		if (mmio.Read8(u32(UDINT)) & 0x08) != 0 {
+			return
 		}
 	}
 }
@@ -342,251 +326,247 @@ const (
 	usbLenStr2 u8 = 24
 )
 
-func usbSendFlashDesc(start u8, descLen u8, reqLen u16) with Unsafe {
+func usbSendFlashDesc(mmio MMIO, start u8, descLen u8, reqLen u16) {
 	usbEp0Begin(u16(descLen), reqLen)
 	for i := u8(0); i < descLen; i++ {
-		usbEp0Put(usbDescBlob[usize(start)+usize(i)])
+		usbEp0Put(mmio, usbDescBlob[usize(start)+usize(i)])
 	}
-	usbEp0Finish()
+	usbEp0Finish(mmio)
 }
 
 // ---------------------------------------------------------------------------
 // Main USB Polling Engine (call frequently in main loop and wait loops!)
 
-func UsbPoll() with Unsafe {
-	unsafe {
-		// 1. Check End-Of-Reset (EORSTI = bit 3)
-		udint := mmioRead8(u32(UDINT))
-		if (udint & 0x08) != 0 {
-			mmioWrite8(u32(UDINT), 0x00)
-			if usbConfigVal != 0 {
-				usbConfigVal = 0
-				usbResetSig = 1
-				FiberWake(&usbResetSig)
-			} else {
-				usbConfigVal = 0
-			}
-			usbConfigureEP0()
+func UsbPoll(mmio MMIO) {
+	// 1. Check End-Of-Reset (EORSTI = bit 3)
+	udint := mmio.Read8(u32(UDINT))
+	if (udint & 0x08) != 0 {
+		mmio.Write8(u32(UDINT), 0x00)
+		if usbConfigVal != 0 {
+			usbConfigVal = 0
+			usbResetSig = 1
+			FiberWake(&usbResetSig)
+		} else {
+			usbConfigVal = 0
 		}
+		usbConfigureEP0(mmio)
+	}
 
-		// 2. Check EP0 Control Setup Packet
-		mmioWrite8(u32(UENUM), 0)
-		if (mmioRead8(u32(UEINTX)) & 0x08) == 0 {
-			return
-		}
+	// 2. Check EP0 Control Setup Packet
+	mmio.Write8(u32(UENUM), 0)
+	if (mmio.Read8(u32(UEINTX)) & 0x08) == 0 {
+		return
+	}
 
-		bmReq := mmioRead8(u32(UEDATX))
-		bReq := mmioRead8(u32(UEDATX))
-		wValLo := mmioRead8(u32(UEDATX))
-		wValHi := mmioRead8(u32(UEDATX))
-		wIdxLo := mmioRead8(u32(UEDATX))
-		_ = mmioRead8(u32(UEDATX))
-		wLenLo := mmioRead8(u32(UEDATX))
-		wLenHi := mmioRead8(u32(UEDATX))
-		wLen := u16(wLenLo) | (u16(wLenHi) << 8)
+	bmReq := mmio.Read8(u32(UEDATX))
+	bReq := mmio.Read8(u32(UEDATX))
+	wValLo := mmio.Read8(u32(UEDATX))
+	wValHi := mmio.Read8(u32(UEDATX))
+	wIdxLo := mmio.Read8(u32(UEDATX))
+	_ = mmio.Read8(u32(UEDATX))
+	wLenLo := mmio.Read8(u32(UEDATX))
+	wLenHi := mmio.Read8(u32(UEDATX))
+	wLen := u16(wLenLo) | (u16(wLenHi) << 8)
 
-		// Acknowledge SETUP packet (clear RXSTPI + any stale RXOUTI, keep TXINI intact!)
-		mmioWrite8(u32(UEINTX), 0xF3)
+	// Acknowledge SETUP packet (clear RXSTPI + any stale RXOUTI, keep TXINI intact!)
+	mmio.Write8(u32(UEINTX), 0xF3)
 
-		reqType := bmReq & 0x60
+	reqType := bmReq & 0x60
 
-		match reqType {
-		0x00 -> {
-			// Standard Requests
-			match bReq {
-			6 -> {
-				// GET_DESCRIPTOR
-				match wValHi {
-				1 -> {
-					usbSendFlashDesc(usbOffDev, usbLenDev, wLen)
-					return
-				}
-				2 -> {
-					usbSendFlashDesc(usbOffCfg, usbLenCfg, wLen)
-					return
-				}
-				3 -> {
-					if wValLo == 0 {
-						usbSendFlashDesc(usbOffStr0, usbLenStr0, wLen)
-					} else if wValLo == 1 {
-						usbSendFlashDesc(usbOffStr1, usbLenStr1, wLen)
-					} else {
-						usbSendFlashDesc(usbOffStr2, usbLenStr2, wLen)
-					}
-					return
-				}
-				0x21 -> {
-					// HID Descriptor (9 bytes, reused directly from Config descriptor!)
-					if wIdxLo == 0 {
-						usbSendFlashDesc(usbOffHid0, usbLenHid, wLen)
-					} else {
-						usbSendFlashDesc(usbOffHid1, usbLenHid, wLen)
-					}
-					return
-				}
-				0x22 -> {
-					// HID Report Descriptor
-					if wIdxLo == 0 {
-						usbSendFlashDesc(usbOffKbd, usbLenKbd, wLen)
-					} else {
-						usbSendFlashDesc(usbOffRaw, usbLenRaw, wLen)
-					}
-					return
-				}
-				_ -> {}
-				}
-			}
-			5 -> {
-				// SET_ADDRESS: load address, send ZLP, wait ZLP ACK, then set ADDEN!
-				addr := wValLo & 0x7F
-				mmioWrite8(u32(UDADDR), addr)
-				mmioWrite8(u32(UEINTX), 0xFE) // Clear TXINI -> send ZLP
-				for t := u16(0); t < 40000; t++ {
-					if (mmioRead8(u32(UEINTX)) & 0x01) != 0 {
-						break
-					}
-				}
-				mmioWrite8(u32(UDADDR), addr|0x80)
-				return
-			}
-			9 -> {
-				// SET_CONFIGURATION
-				usbConfigVal = wValLo
-				mmioWrite8(u32(UEINTX), 0xFE) // Clear TXINI -> send ZLP
-				if usbConfigVal != 0 {
-					usbConfigureHIDEndpoints()
-					usbCfgSig = 1
-					FiberWake(&usbCfgSig)
-				} else {
-					usbResetSig = 1
-					FiberWake(&usbResetSig)
-				}
-				return
-			}
-			8 -> {
-				// GET_CONFIGURATION
-				usbEp0Begin(1, wLen)
-				usbEp0Put(usbConfigVal)
-				usbEp0Finish()
-				return
-			}
-			0 -> {
-				// GET_STATUS
-				usbEp0Begin(2, wLen)
-				usbEp0Put(0x00)
-				usbEp0Put(0x00)
-				usbEp0Finish()
-				return
-			}
-			1 | 3 | 11 -> {
-				// CLEAR_FEATURE / SET_FEATURE / SET_INTERFACE
-				mmioWrite8(u32(UEINTX), 0xFE)
-				return
-			}
-			_ -> {}
-			}
-		}
-		0x20 -> {
-			// HID Class Requests
-			match bReq {
+	match reqType {
+	0x00 -> {
+		// Standard Requests
+		match bReq {
+		6 -> {
+			// GET_DESCRIPTOR
+			match wValHi {
 			1 -> {
-				// GET_REPORT
-				var sz u16 = 8
-				if wIdxLo == 1 {
-					sz = 32
-				}
-				usbEp0Begin(sz, wLen)
-				for i := u16(0); i < sz; i++ {
-					usbEp0Put(0)
-				}
-				usbEp0Finish()
+				usbSendFlashDesc(mmio, usbOffDev, usbLenDev, wLen)
 				return
 			}
 			2 -> {
-				// GET_IDLE
-				usbEp0Begin(1, wLen)
-				usbEp0Put(usbIdleRate)
-				usbEp0Finish()
+				usbSendFlashDesc(mmio, usbOffCfg, usbLenCfg, wLen)
 				return
 			}
 			3 -> {
-				// GET_PROTOCOL
-				usbEp0Begin(1, wLen)
-				usbEp0Put(usbProtocol)
-				usbEp0Finish()
-				return
-			}
-			9 -> {
-				// SET_REPORT (e.g. Keyboard LEDs on iface 0, or fallback Raw HID OUT on iface 1)
-				if wLen > 0 {
-					for t := u16(0); t < 40000; t++ {
-						if (mmioRead8(u32(UEINTX)) & 0x04) != 0 {
-							break
-						}
-					}
-					cnt := mmioRead8(u32(UEBCLX))
-					for i := u8(0); i < cnt; i++ {
-						b := mmioRead8(u32(UEDATX))
-						if wIdxLo == 1 && i < 32 {
-							usbRxBuf[usize(i)] = b
-						}
-					}
-					if wIdxLo == 1 && cnt >= 30 {
-						usbRxPending = true
-					}
-					mmioWrite8(u32(UEINTX), 0xFB) // Clear RXOUTI
+				if wValLo == 0 {
+					usbSendFlashDesc(mmio, usbOffStr0, usbLenStr0, wLen)
+				} else if wValLo == 1 {
+					usbSendFlashDesc(mmio, usbOffStr1, usbLenStr1, wLen)
+				} else {
+					usbSendFlashDesc(mmio, usbOffStr2, usbLenStr2, wLen)
 				}
-				mmioWrite8(u32(UEINTX), 0xFE) // Clear TXINI -> ZLP status
 				return
 			}
-			10 -> {
-				// SET_IDLE
-				usbIdleRate = wValHi
-				mmioWrite8(u32(UEINTX), 0xFE)
+			0x21 -> {
+				// HID Descriptor (9 bytes, reused directly from Config descriptor!)
+				if wIdxLo == 0 {
+					usbSendFlashDesc(mmio, usbOffHid0, usbLenHid, wLen)
+				} else {
+					usbSendFlashDesc(mmio, usbOffHid1, usbLenHid, wLen)
+				}
 				return
 			}
-			11 -> {
-				// SET_PROTOCOL
-				usbProtocol = wValLo
-				mmioWrite8(u32(UEINTX), 0xFE)
+			0x22 -> {
+				// HID Report Descriptor
+				if wIdxLo == 0 {
+					usbSendFlashDesc(mmio, usbOffKbd, usbLenKbd, wLen)
+				} else {
+					usbSendFlashDesc(mmio, usbOffRaw, usbLenRaw, wLen)
+				}
 				return
 			}
 			_ -> {}
 			}
 		}
+		5 -> {
+			// SET_ADDRESS: load address, send ZLP, wait ZLP ACK, then set ADDEN!
+			addr := wValLo & 0x7F
+			mmio.Write8(u32(UDADDR), addr)
+			mmio.Write8(u32(UEINTX), 0xFE) // Clear TXINI -> send ZLP
+			for t := u16(0); t < 40000; t++ {
+				if (mmio.Read8(u32(UEINTX)) & 0x01) != 0 {
+					break
+				}
+			}
+			mmio.Write8(u32(UDADDR), addr|0x80)
+			return
+		}
+		9 -> {
+			// SET_CONFIGURATION
+			usbConfigVal = wValLo
+			mmio.Write8(u32(UEINTX), 0xFE) // Clear TXINI -> send ZLP
+			if usbConfigVal != 0 {
+				usbConfigureHIDEndpoints(mmio)
+				usbCfgSig = 1
+				FiberWake(&usbCfgSig)
+			} else {
+				usbResetSig = 1
+				FiberWake(&usbResetSig)
+			}
+			return
+		}
+		8 -> {
+			// GET_CONFIGURATION
+			usbEp0Begin(1, wLen)
+			usbEp0Put(mmio, usbConfigVal)
+			usbEp0Finish(mmio)
+			return
+		}
+		0 -> {
+			// GET_STATUS
+			usbEp0Begin(2, wLen)
+			usbEp0Put(mmio, 0x00)
+			usbEp0Put(mmio, 0x00)
+			usbEp0Finish(mmio)
+			return
+		}
+		1 | 3 | 11 -> {
+			// CLEAR_FEATURE / SET_FEATURE / SET_INTERFACE
+			mmio.Write8(u32(UEINTX), 0xFE)
+			return
+		}
 		_ -> {}
 		}
-
-		// Unsupported request -> STALL EP0
-		mmioWrite8(u32(UECONX), 0x21)
 	}
+	0x20 -> {
+		// HID Class Requests
+		match bReq {
+		1 -> {
+			// GET_REPORT
+			var sz u16 = 8
+			if wIdxLo == 1 {
+				sz = 32
+			}
+			usbEp0Begin(sz, wLen)
+			for i := u16(0); i < sz; i++ {
+				usbEp0Put(mmio, 0)
+			}
+			usbEp0Finish(mmio)
+			return
+		}
+		2 -> {
+			// GET_IDLE
+			usbEp0Begin(1, wLen)
+			usbEp0Put(mmio, usbIdleRate)
+			usbEp0Finish(mmio)
+			return
+		}
+		3 -> {
+			// GET_PROTOCOL
+			usbEp0Begin(1, wLen)
+			usbEp0Put(mmio, usbProtocol)
+			usbEp0Finish(mmio)
+			return
+		}
+		9 -> {
+			// SET_REPORT (e.g. Keyboard LEDs on iface 0, or fallback Raw HID OUT on iface 1)
+			if wLen > 0 {
+				for t := u16(0); t < 40000; t++ {
+					if (mmio.Read8(u32(UEINTX)) & 0x04) != 0 {
+						break
+					}
+				}
+				cnt := mmio.Read8(u32(UEBCLX))
+				for i := u8(0); i < cnt; i++ {
+					b := mmio.Read8(u32(UEDATX))
+					if wIdxLo == 1 && i < 32 {
+						usbRxBuf[usize(i)] = b
+					}
+				}
+				if wIdxLo == 1 && cnt >= 30 {
+					usbRxPending = true
+				}
+				mmio.Write8(u32(UEINTX), 0xFB) // Clear RXOUTI
+			}
+			mmio.Write8(u32(UEINTX), 0xFE) // Clear TXINI -> ZLP status
+			return
+		}
+		10 -> {
+			// SET_IDLE
+			usbIdleRate = wValHi
+			mmio.Write8(u32(UEINTX), 0xFE)
+			return
+		}
+		11 -> {
+			// SET_PROTOCOL
+			usbProtocol = wValLo
+			mmio.Write8(u32(UEINTX), 0xFE)
+			return
+		}
+		_ -> {}
+		}
+	}
+	_ -> {}
+	}
+
+	// Unsupported request -> STALL EP0
+	mmio.Write8(u32(UECONX), 0x21)
 }
 
 // ---------------------------------------------------------------------------
 // Interface 0: USB HID Keyboard Report Sender (EP1 IN, 8 bytes)
 
 // UsbKeyReport sends an 8-byte Boot Keyboard report (modifier + 1 keycode).
-func UsbKeyReport(mod u8, key u8) bool with Unsafe {
+func UsbKeyReport(mmio MMIO, mod u8, key u8) bool {
 	if usbConfigVal == 0 {
 		return false
 	}
-	unsafe {
-		for t := u16(0); t < 25000; t++ {
-			mmioWrite8(u32(UENUM), 1)
-			if (mmioRead8(u32(UEINTX)) & 0x20) != 0 {
-				mmioWrite8(u32(UEDATX), mod)
-				mmioWrite8(u32(UEDATX), 0)
-				mmioWrite8(u32(UEDATX), key)
-				mmioWrite8(u32(UEDATX), 0)
-				mmioWrite8(u32(UEDATX), 0)
-				mmioWrite8(u32(UEDATX), 0)
-				mmioWrite8(u32(UEDATX), 0)
-				mmioWrite8(u32(UEDATX), 0)
-				mmioWrite8(u32(UEINTX), 0x3A) // Send bank (clear TXINI + FIFOCON + NAKINI)
-				return true
-			}
-			UsbPoll()
+	for t := u16(0); t < 25000; t++ {
+		mmio.Write8(u32(UENUM), 1)
+		if (mmio.Read8(u32(UEINTX)) & 0x20) != 0 {
+			mmio.Write8(u32(UEDATX), mod)
+			mmio.Write8(u32(UEDATX), 0)
+			mmio.Write8(u32(UEDATX), key)
+			mmio.Write8(u32(UEDATX), 0)
+			mmio.Write8(u32(UEDATX), 0)
+			mmio.Write8(u32(UEDATX), 0)
+			mmio.Write8(u32(UEDATX), 0)
+			mmio.Write8(u32(UEDATX), 0)
+			mmio.Write8(u32(UEINTX), 0x3A) // Send bank (clear TXINI + FIFOCON + NAKINI)
+			return true
 		}
+		UsbPoll(mmio)
 	}
 	return false
 }
@@ -596,8 +576,8 @@ func UsbKeyReport(mod u8, key u8) bool with Unsafe {
 
 // UsbPollRaw32 checks EP2 OUT (or EP0 SET_REPORT fallback) for a 32-byte host packet.
 // Returns true if a fresh 32-byte packet was loaded into `usbRxBuf` (read via `UsbRxByte`).
-func UsbPollRaw32() bool with Unsafe {
-	UsbPoll()
+func UsbPollRaw32(mmio MMIO) bool {
+	UsbPoll(mmio)
 	if usbRxPending {
 		usbRxPending = false
 		return true
@@ -605,41 +585,37 @@ func UsbPollRaw32() bool with Unsafe {
 	if usbConfigVal == 0 {
 		return false
 	}
-	unsafe {
-		mmioWrite8(u32(UENUM), 2)
-		if (mmioRead8(u32(UEINTX)) & 0x04) == 0 {
-			return false
-		}
-		cnt := mmioRead8(u32(UEBCLX))
-		for i := u8(0); i < 32; i++ {
-			if i < cnt {
-				usbRxBuf[usize(i)] = mmioRead8(u32(UEDATX))
-			} else {
-				usbRxBuf[usize(i)] = 0
-			}
-		}
-		mmioWrite8(u32(UEINTX), 0x6B) // Free OUT bank (clear RXOUTI + FIFOCON + NAKOUTI)
+	mmio.Write8(u32(UENUM), 2)
+	if (mmio.Read8(u32(UEINTX)) & 0x04) == 0 {
+		return false
 	}
+	cnt := mmio.Read8(u32(UEBCLX))
+	for i := u8(0); i < 32; i++ {
+		if i < cnt {
+			usbRxBuf[usize(i)] = mmio.Read8(u32(UEDATX))
+		} else {
+			usbRxBuf[usize(i)] = 0
+		}
+	}
+	mmio.Write8(u32(UEINTX), 0x6B) // Free OUT bank (clear RXOUTI + FIFOCON + NAKOUTI)
 	return true
 }
 
 // UsbSendRaw32 transmits the 32 bytes prepared via `UsbSetTxByte` to the host on EP3 IN.
-func UsbSendRaw32() bool with Unsafe {
+func UsbSendRaw32(mmio MMIO) bool {
 	if usbConfigVal == 0 {
 		return false
 	}
-	unsafe {
-		for t := u16(0); t < 20000; t++ {
-			mmioWrite8(u32(UENUM), 3)
-			if (mmioRead8(u32(UEINTX)) & 0x20) != 0 {
-				for i := u8(0); i < 32; i++ {
-					mmioWrite8(u32(UEDATX), usbTxBuf[usize(i)])
-				}
-				mmioWrite8(u32(UEINTX), 0x3A) // Send bank
-				return true
+	for t := u16(0); t < 20000; t++ {
+		mmio.Write8(u32(UENUM), 3)
+		if (mmio.Read8(u32(UEINTX)) & 0x20) != 0 {
+			for i := u8(0); i < 32; i++ {
+				mmio.Write8(u32(UEDATX), usbTxBuf[usize(i)])
 			}
-			UsbPoll()
+			mmio.Write8(u32(UEINTX), 0x3A) // Send bank
+			return true
 		}
+		UsbPoll(mmio)
 	}
 	return false
 }
